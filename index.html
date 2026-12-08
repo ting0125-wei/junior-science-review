@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>國中自然科精華複習</title>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script>tailwind.config={darkMode:'class'}</script>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif}
+.cloze{border-radius:4px;padding:0 3px;font-weight:600;color:#be123c}
+.dark .cloze{color:#fda4af}
+body.cm .cloze:not(.on){background:#64748b;color:transparent;cursor:pointer;user-select:none}
+body.cm .cloze.on{background:rgba(250,204,21,.35);cursor:pointer}
+.note table{width:100%;border-collapse:collapse;margin:.5rem 0;font-size:.92rem}
+.note th,.note td{border:1px solid #cbd5e1;padding:.4rem .6rem;text-align:left}
+.dark .note th,.dark .note td{border-color:#475569}
+.note th{background:rgba(100,116,139,.15)}
+.note h4{font-weight:700;margin:.8rem 0 .3rem}
+.note ul{list-style:disc;padding-left:1.3rem}
+.tblwrap{overflow-x:auto}
+</style>
+</head>
+<body class="bg-slate-50 text-slate-800 dark:bg-slate-900 dark:text-slate-100 min-h-screen">
+
+<div id="overlay" class="fixed inset-0 bg-black/40 z-30 hidden md:hidden"></div>
+<aside id="side" class="fixed inset-y-0 left-0 w-72 z-40 -translate-x-full md:translate-x-0 transition-transform bg-white dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 overflow-y-auto" style="padding-top:env(safe-area-inset-top,0px)">
+  <div class="p-4 font-bold text-lg">🔬 國中自然精華複習</div>
+  <nav id="nav" class="px-2 pb-6"></nav>
+</aside>
+
+<div class="md:ml-72">
+  <header class="sticky z-20 bg-white/90 dark:bg-slate-800/90 backdrop-blur border-b border-slate-200 dark:border-slate-700 px-3 py-2 flex items-center gap-2" style="top:env(safe-area-inset-top,0px)">
+    <button id="burger" class="md:hidden px-2 py-1 text-xl" aria-label="選單">☰</button>
+    <div class="relative flex-1 max-w-md">
+      <input id="search" type="search" placeholder="搜尋單元或關鍵字…" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-1.5 text-sm">
+      <div id="results" class="absolute left-0 right-0 mt-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 rounded-lg shadow-lg hidden max-h-72 overflow-y-auto"></div>
+    </div>
+    <button id="clozeBtn" class="text-sm px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 whitespace-nowrap">🙈 背誦遮罩：關</button>
+    <button id="themeBtn" class="text-lg px-2" aria-label="深淺色切換">🌙</button>
+  </header>
+  <main id="main" class="p-4 md:p-8 max-w-4xl mx-auto"></main>
+</div>
+
+<!-- 外部資料庫：檔案不存在時瀏覽器只會顯示 404，不影響網站運作 -->
+<script src="bio_data.js"></script>
+<script src="chem_phys_data.js"></script>
+<script src="earth_data.js"></script>
+
+<script>
+/* ============ 基本工具 ============ */
+const $=s=>document.querySelector(s);
+const ls={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+
+/* ============ 單元清單（科目、顏色） ============ */
+const SUB=[
+ {k:'bio',n:'生物篇',ic:'🌿',c:{bg:'bg-emerald-600',txt:'text-emerald-700 dark:text-emerald-300',soft:'bg-emerald-50 dark:bg-emerald-950/40',bar:'bg-emerald-500',bd:'border-emerald-400'},
+  u:['生物與地球環境','生物體的構造','生物體的生理機能','物種的延續','地表上的生物']},
+ {k:'chem',n:'理化篇',ic:'⚗️',c:{bg:'bg-blue-600',txt:'text-blue-700 dark:text-blue-300',soft:'bg-blue-50 dark:bg-blue-950/40',bar:'bg-blue-500',bd:'border-blue-400'},
+  u:['簡易測量','認識物質','原子、分子與化學反應','反應速率與化學平衡','酸鹼鹽','氧化還原','有機化合物','波動與聲音','光','溫度與熱','基礎力學','直線運動','力與運動','功與能','轉動與簡單機械','電與生活','電化學','電與磁']},
+ {k:'earth',n:'地科篇',ic:'🌏',c:{bg:'bg-amber-600',txt:'text-amber-700 dark:text-amber-300',soft:'bg-amber-50 dark:bg-amber-950/40',bar:'bg-amber-500',bd:'border-amber-400'},
+  u:['地球的構造與組成','板塊構造與運動','地質作用與地表變化','天氣變化','宇宙與日月地相對運動','全球變遷']}
+];
+const ZH=['一','二','三','四','五','六','七','八','九','十','十一','十二','十三','十四','十五','十六','十七','十八'];
+const U={}; SUB.forEach(s=>s.u.forEach((t,i)=>{const id=s.k+(i+1);U[id]={id,s,title:t,label:'主題'+ZH[i]+'：'+t}}));
+const CONTENT={};
+function registerUnit(id,o){CONTENT[id]=o}
+
+/* ============ 狀態 ============ */
+let done=ls.get('nat_done',{}), wrong=ls.get('nat_wrong',[]);
+const open={bio:true,chem:false,earth:false};
+
+/* ============ 側邊欄 ============ */
+function cur(){return location.hash.slice(1)||'home'}
+function renderNav(){
+  const h=cur();
+  let html=`<button data-go="home" class="w-full text-left px-3 py-2 rounded-lg font-semibold ${h==='home'?'bg-slate-200 dark:bg-slate-700':''}">🏠 首頁儀表板</button>
+  <button data-go="wrong" class="w-full text-left px-3 py-2 rounded-lg font-semibold ${h==='wrong'?'bg-slate-200 dark:bg-slate-700':''}">⭐ 我的錯題本 <span class="text-xs opacity-70">(${wrong.length})</span></button>`;
+  SUB.forEach(s=>{
+    html+=`<div class="mt-3"><button data-sub="${s.k}" class="w-full flex justify-between px-3 py-2 rounded-lg text-white font-bold ${s.c.bg}"><span>${s.ic} ${s.n}</span><span>${open[s.k]?'▾':'▸'}</span></button>`;
+    if(open[s.k]) s.u.forEach((t,i)=>{const id=s.k+(i+1);
+      html+=`<button data-go="${id}" class="w-full text-left pl-5 pr-2 py-1.5 text-sm rounded-md flex justify-between gap-2 ${h===id?s.c.soft+' font-bold '+s.c.txt:'hover:bg-slate-100 dark:hover:bg-slate-700'}"><span>${ZH[i]}、${t}</span><span>${done[id]?'✅':''}</span></button>`});
+    html+='</div>';
+  });
+  $('#nav').innerHTML=html;
+}
+$('#nav').onclick=e=>{
+  const g=e.target.closest('[data-go]'),s=e.target.closest('[data-sub]');
+  if(g){location.hash=g.dataset.go;closeSide()}
+  else if(s){open[s.dataset.sub]=!open[s.dataset.sub];renderNav()}
+};
+const side=$('#side'),ov=$('#overlay');
+function closeSide(){side.classList.add('-translate-x-full');ov.classList.add('hidden')}
+$('#burger').onclick=()=>{side.classList.toggle('-translate-x-full');ov.classList.toggle('hidden')};
+ov.onclick=closeSide;
+
+/* ============ 路由 ============ */
+function route(){
+  const h=cur();
+  if(h==='home')viewHome(); else if(h==='wrong')viewWrong(); else if(U[h])viewUnit(h); else viewHome();
+  renderNav(); window.scrollTo(0,0);
+}
+window.addEventListener('hashchange',route);
+
+/* ============ 首頁儀表板 ============ */
+function pct(a,b){return b?Math.round(a/b*100):0}
+function viewHome(){
+  const all=Object.keys(U), dn=all.filter(i=>done[i]).length;
+  let cards=SUB.map(s=>{const ids=s.u.map((_,i)=>s.k+(i+1)),d=ids.filter(i=>done[i]).length,p=pct(d,ids.length);
+    return `<div class="rounded-xl p-4 ${s.c.soft} border ${s.c.bd}"><div class="flex justify-between font-bold ${s.c.txt}"><span>${s.ic} ${s.n}</span><span>${d}/${ids.length}</span></div>
+    <div class="h-3 mt-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden"><div class="h-full ${s.c.bar}" style="width:${p}%"></div></div><div class="text-right text-sm mt-1">${p}%</div></div>`}).join('');
+  $('#main').innerHTML=`<h1 class="text-2xl font-bold mb-1">首頁儀表板</h1><p class="text-sm opacity-70 mb-4">從左側選擇單元開始複習，完成後按「標記為已複習」即可累積進度。</p>
+  <div class="rounded-xl p-5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 mb-4"><div class="flex justify-between font-bold"><span>總複習完成率</span><span>${dn}/${all.length}（${pct(dn,all.length)}%）</span></div>
+  <div class="h-4 mt-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden"><div class="h-full bg-gradient-to-r from-emerald-500 via-blue-500 to-amber-500" style="width:${pct(dn,all.length)}%"></div></div></div>
+  <div class="grid gap-3 md:grid-cols-3 mb-4">${cards}</div>
+  <button data-go="wrong" class="w-full text-left rounded-xl p-5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:shadow">⭐ <b>我的錯題本</b>　目前收藏 ${wrong.length} 題 → 進入重做</button>`;
+  $('#main').querySelector('[data-go]').onclick=()=>location.hash='wrong';
+}
+
+/* ============ 單元頁 ============ */
+const TABS=[['notes','📖 核心重點與比較表'],['traps','⚠️ 考前必看陷阱'],['lab','🧪 互動實驗室'],['quiz','📝 歷屆會考與題庫']];
+function viewUnit(id){
+  const u=U[id],c=hasContent(CONTENT[id])?CONTENT[id]:null,s=u.s.c;
+  let head=`<div class="flex flex-wrap items-center justify-between gap-3 mb-4"><div><span class="text-xs text-white px-2 py-0.5 rounded-full ${s.bg}">${u.s.ic} ${u.s.n}</span><h1 class="text-2xl font-bold mt-1">${u.label}</h1></div>
+  <button id="doneBtn" class="px-4 py-2 rounded-lg border-2 font-semibold"></button></div>`;
+  let body;
+  if(!c){
+    body=`<div class="rounded-xl border-2 border-dashed border-slate-400 p-8 text-center"><div class="text-4xl mb-2">🚧</div><p class="font-bold text-lg">內容建置中，請貼入單元模組程式碼</p>
+    <p class="text-sm opacity-70 mt-2">請在對應資料檔（bio_data.js／chem_phys_data.js／earth_data.js）加入 <code>${id}</code> 的資料</p></div>`;
+  }else{
+    body=`<div class="flex flex-wrap gap-1 mb-4 border-b border-slate-200 dark:border-slate-700">${TABS.map((t,i)=>`<button data-tab="${t[0]}" class="px-3 py-2 text-sm font-semibold rounded-t-lg"></button>`).join('')}</div>
+    <div id="pane-notes" class="note">${c.notes||''}</div><div id="pane-traps" class="note">${c.traps||''}</div>
+    <div id="pane-lab">${c.lab||'<p class="opacity-70">此單元尚未建置互動工具。</p>'}</div><div id="pane-quiz"></div>`;
+  }
+  $('#main').innerHTML=head+body;
+  const db=$('#doneBtn');
+  const paintDone=()=>{db.textContent=done[id]?'✅ 已複習（點擊取消）':'☑️ 標記為已複習';db.className='px-4 py-2 rounded-lg border-2 font-semibold '+(done[id]?s.bg+' text-white border-transparent':s.bd+' '+s.txt)};
+  paintDone();
+  db.onclick=()=>{done[id]=!done[id];ls.set('nat_done',done);paintDone();renderNav()};
+  if(!c)return;
+  const showTab=t=>{TABS.forEach(x=>{$('#pane-'+x[0]).classList.toggle('hidden',x[0]!==t)});
+    document.querySelectorAll('[data-tab]').forEach(b=>{const on=b.dataset.tab===t;b.className='px-3 py-2 text-sm font-semibold rounded-t-lg '+(on?s.bg+' text-white':'hover:bg-slate-200 dark:hover:bg-slate-700');b.textContent=TABS.find(x=>x[0]===t2(b))[1]})};
+  const t2=b=>b.dataset.tab;
+  document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
+  showTab('notes');
+  try{if(c.labInit)c.labInit($('#pane-lab'))}catch(err){console.warn(err)}
+  quiz($('#pane-quiz'),(c.questions||[]).map(q=>({...q,unit:id})),false);
+}
+
+/* ============ 題庫引擎（標準 JSON 格式見下方範例） ============ */
+function quiz(el,qs,wm){
+  if(!qs.length){el.innerHTML='<p class="opacity-70 p-4">'+(wm?'錯題本是空的，太棒了！🎉':'此單元尚未建置題庫。')+'</p>';return}
+  el.innerHTML=qs.map((q,i)=>`<div class="qc rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4 mb-4" data-i="${i}">
+    <div class="flex gap-2 items-center mb-2"><span class="text-xs px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700">${q.src||'自編題'}</span>${wm&&U[q.unit]?`<span class="text-xs opacity-70">${U[q.unit].label}</span>`:''}</div>
+    <p class="font-semibold mb-2">${i+1}. ${q.q}</p>
+    ${q.img?`<img src="${q.img}" alt="題目附圖" class="max-w-full mb-2 rounded">`:''}
+    <div class="grid gap-2">${q.opts.map((o,j)=>`<button data-o="${j}" class="opt text-left px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700">(${'ABCD'[j]}) ${o}</button>`).join('')}</div>
+    <div class="res mt-3 hidden"></div></div>`).join('');
+  const starTxt=q=>wrong.some(w=>w.id===q.id)?'★ 已在錯題本':'⭐ 加入錯題本';
+  el.onclick=e=>{
+    const card=e.target.closest('.qc'); if(!card)return; const q=qs[+card.dataset.i];
+    const o=e.target.closest('[data-o]');
+    if(o&&!card.dataset.done){
+      card.dataset.done=1; const ch=+o.dataset.o, ok=ch===q.ans;
+      card.querySelectorAll('.opt').forEach((b,j)=>{
+        if(j===q.ans)b.className='opt text-left px-3 py-2 rounded-lg border-2 border-emerald-500 bg-emerald-100 dark:bg-emerald-900/50';
+        else if(j===ch)b.className='opt text-left px-3 py-2 rounded-lg border-2 border-rose-500 bg-rose-100 dark:bg-rose-900/50';
+        b.disabled=true});
+      const r=card.querySelector('.res'); r.classList.remove('hidden');
+      r.innerHTML=`<p class="font-bold ${ok?'text-emerald-600':'text-rose-600'}">${ok?'✔ 答對了！':'✘ 答錯了，正確答案是 ('+'ABCD'[q.ans]+')'}</p><p class="text-sm mt-1 note">${q.exp||''}</p>
+      <button data-star class="mt-2 text-sm px-3 py-1 rounded-lg border border-amber-400 text-amber-700 dark:text-amber-300">${wm?'🗑 從錯題本移除':starTxt(q)}</button>`;
+    }
+    if(e.target.closest('[data-star]')){
+      if(wm){wrong=wrong.filter(w=>w.id!==q.id);ls.set('nat_wrong',wrong);renderNav();quiz(el,wrong,true);return}
+      if(!wrong.some(w=>w.id===q.id)){wrong.push(q)}else{wrong=wrong.filter(w=>w.id!==q.id)}
+      ls.set('nat_wrong',wrong);renderNav();e.target.closest('[data-star]').textContent=starTxt(q);
+    }
+  };
+}
+function viewWrong(){
+  $('#main').innerHTML=`<h1 class="text-2xl font-bold mb-1">⭐ 我的錯題本</h1><p class="text-sm opacity-70 mb-4">重做後可點「從錯題本移除」。資料儲存在這台裝置的瀏覽器中。</p><div id="wq"></div>`;
+  quiz($('#wq'),wrong,true);
+}
+
+/* ============ 搜尋 ============ */
+const strip=h=>(h||'').replace(/<[^>]+>/g,' ');
+$('#search').oninput=e=>{
+  const k=e.target.value.trim().toLowerCase(), box=$('#results');
+  if(!k){box.classList.add('hidden');return}
+  const hits=Object.values(U).filter(u=>{const c=CONTENT[u.id]||{};return (u.label+strip(c.notes)+strip(c.traps)).toLowerCase().includes(k)}).slice(0,8);
+  box.classList.remove('hidden');
+  box.innerHTML=hits.length?hits.map(u=>`<button data-r="${u.id}" class="block w-full text-left px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-700">${u.s.ic} ${u.label}${hasContent(CONTENT[u.id])?'':' <span class="opacity-50">（建置中）</span>'}</button>`).join(''):'<div class="px-3 py-2 text-sm opacity-70">找不到相符內容</div>';
+};
+$('#results').onclick=e=>{const b=e.target.closest('[data-r]');if(b){location.hash=b.dataset.r;$('#results').classList.add('hidden');$('#search').value=''}};
+
+/* ============ 背誦遮罩 / 深淺色 ============ */
+let cm=ls.get('nat_cloze',false);
+function paintCloze(){document.body.classList.toggle('cm',cm);$('#clozeBtn').textContent='🙈 背誦遮罩：'+(cm?'開':'關');
+  if(!cm)document.querySelectorAll('.cloze.on').forEach(x=>x.classList.remove('on'))}
+$('#clozeBtn').onclick=()=>{cm=!cm;ls.set('nat_cloze',cm);paintCloze()};
+document.addEventListener('click',e=>{const c=e.target.closest('.cloze');if(c&&cm)c.classList.toggle('on')});
+let dark=ls.get('nat_dark',window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);
+function paintTheme(){document.documentElement.classList.toggle('dark',dark);$('#themeBtn').textContent=dark?'☀️':'🌙'}
+$('#themeBtn').onclick=()=>{dark=!dark;ls.set('nat_dark',dark);paintTheme()};
+
+/* =====================================================================
+   外部資料庫自動合併
+   bio_data.js → window.BIO_DATA（bio1~bio5）
+   chem_phys_data.js → window.CHEM_PHYS_DATA（chem1~chem18）
+   earth_data.js → window.EARTH_DATA（earth1~earth6）
+   檔案不存在、格式錯誤、單元缺漏時皆不會報錯，只會顯示「內容建置中」。
+   ===================================================================== */
+function mergeData(){
+  [window.BIO_DATA,window.CHEM_PHYS_DATA,window.EARTH_DATA].forEach(src=>{
+    if(!src||typeof src!=='object')return;
+    Object.keys(src).forEach(id=>{
+      if(!U[id]){console.warn('未知的單元ID：'+id);return}
+      if(src[id]&&typeof src[id]==='object')CONTENT[id]=src[id];
+    });
+  });
+}
+function hasContent(c){return !!(c&&(c.notes||c.traps||c.lab||(Array.isArray(c.questions)&&c.questions.length)))}
+
+/* ============ 啟動 ============ */
+mergeData();paintTheme();paintCloze();route();
+</script>
+</body>
+</html>
