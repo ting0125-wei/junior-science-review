@@ -85,6 +85,7 @@ function cur(){return location.hash.slice(1)||'home'}
 function renderNav(){
   const h=cur();
   let html=`<button data-go="home" class="w-full text-left px-3 py-2 rounded-lg font-semibold ${h==='home'?'bg-slate-200 dark:bg-slate-700':''}">🏠 首頁儀表板</button>
+  <button data-go="mock" class="w-full text-left px-3 py-2 rounded-lg font-semibold ${h==='mock'?'bg-slate-200 dark:bg-slate-700':''}">⏱️ 會考模擬測驗 (50題)</button>
   <button data-go="wrong" class="w-full text-left px-3 py-2 rounded-lg font-semibold ${h==='wrong'?'bg-slate-200 dark:bg-slate-700':''}">⭐ 我的錯題本 <span class="text-xs opacity-70">(${wrong.length})</span></button>`;
   SUB.forEach(s=>{
     html+=`<div class="mt-3"><button data-sub="${s.k}" class="w-full flex justify-between px-3 py-2 rounded-lg text-white font-bold ${s.c.bg}"><span>${s.ic} ${s.n}</span><span>${open[s.k]?'▾':'▸'}</span></button>`;
@@ -107,7 +108,8 @@ ov.onclick=closeSide;
 /* ============ 路由 ============ */
 function route(){
   const h=cur();
-  if(h==='home')viewHome(); else if(h==='wrong')viewWrong(); else if(U[h])viewUnit(h); else viewHome();
+  stopMockTimer();   // 每次換頁先停表；回到 #mock 才會重新啟動
+  if(h==='home')viewHome(); else if(h==='mock')viewMock(); else if(h==='wrong')viewWrong(); else if(U[h])viewUnit(h); else viewHome();
   renderNav(); window.scrollTo(0,0);
 }
 window.addEventListener('hashchange',route);
@@ -123,7 +125,9 @@ function viewHome(){
   <div class="rounded-xl p-5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 mb-4"><div class="flex justify-between font-bold"><span>總複習完成率</span><span>${dn}/${all.length}（${pct(dn,all.length)}%）</span></div>
   <div class="h-4 mt-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden"><div class="h-full bg-gradient-to-r from-emerald-500 via-blue-500 to-amber-500" style="width:${pct(dn,all.length)}%"></div></div></div>
   <div class="grid gap-3 md:grid-cols-3 mb-4">${cards}</div>
-  <button data-go="wrong" class="w-full text-left rounded-xl p-5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:shadow">⭐ <b>我的錯題本</b>　目前收藏 ${wrong.length} 題 → 進入重做</button>`;
+  <button data-go="wrong" class="w-full text-left rounded-xl p-5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:shadow">⭐ <b>我的錯題本</b>　目前收藏 ${wrong.length} 題 → 進入重做</button>
+  <button id="mockCard" class="w-full text-left rounded-xl p-6 mt-4 bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg"><span class="block text-xl font-bold">⏱️ 會考模擬測驗 (50 題)</span><span class="block text-sm mt-1">跨單元隨機抽題，全站目前題庫共 ${mockPool().length} 題。開始設定測驗 →</span></button>`;
+  $('#mockCard').onclick=()=>location.hash='mock';
   $('#main').querySelector('[data-go]').onclick=()=>location.hash='wrong';
 }
 
@@ -233,6 +237,217 @@ function viewWrong(){
   $('#main').innerHTML=`<h1 class="text-2xl font-bold mb-1">⭐ 我的錯題本</h1><p class="text-sm opacity-70 mb-4">重做後可點「從錯題本移除」。資料儲存在這台裝置的瀏覽器中。</p><div id="wq"></div>`;
   quiz($('#wq'),wrong,true);
 }
+
+/* ============ 跨單元模擬考 ============ */
+const MOCK_TOTAL=50, MOCK_MS=70*60*1000;
+const MOCK_QUOTA={chem:25,bio:13,earth:12};
+let mock=null;            // 本次測驗（僅存在記憶體，重新整理即清除）
+let mockTimer=null;
+const mockPrefs={off:new Set(),timed:true};
+
+function mockPool(){
+  const seen=new Set(), list=[];
+  Object.keys(U).forEach(unit=>{
+    ((CONTENT[unit]||{}).questions||[]).forEach(raw=>{
+      if(!raw||!raw.q||!Array.isArray(raw.opts)||!Number.isInteger(raw.ans)||raw.ans<0||raw.ans>=raw.opts.length)return;
+      const q={...raw,unit};
+      if(!seen.has(qKey(q))){seen.add(qKey(q));list.push(q)}
+    });
+  });
+  return list;
+}
+function shuffle(a){
+  for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}
+  return a;
+}
+// 題幹、附圖、選項完全相同者視為同一題（避免跨單元重複收錄）
+function uniqueByContent(list){
+  const seen=new Set();
+  return list.filter(q=>{const k=JSON.stringify([q.q,q.img||'',q.opts]);if(seen.has(k))return false;seen.add(k);return true});
+}
+function drawMock(pool){
+  const all=shuffle(uniqueByContent(pool)), picked=[], rest=[];
+  const count={bio:0,chem:0,earth:0};
+  all.forEach(q=>{const k=U[q.unit].s.k;
+    if(count[k]<MOCK_QUOTA[k]){count[k]++;picked.push(q)}else rest.push(q)});
+  // 某科不足時，由其他科的剩餘題目隨機補足
+  return shuffle(picked.concat(rest.slice(0,MOCK_TOTAL-picked.length)));
+}
+
+function viewMock(){
+  if(!mock){viewMockSetup();return}
+  viewMockExam();
+}
+
+function viewMockSetup(){
+  const pool=mockPool(), srcs=sourceList(pool);
+  const isPast=n=>/^1\d\d\s*年?.*會考/.test(n);
+  const box='rounded-xl p-5 mb-4 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700';
+  const btn='text-sm px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600';
+  $('#main').innerHTML=`<div id="mockSetup"><h1 class="text-2xl font-bold mb-1">⏱️ 會考模擬測驗</h1>
+  <p class="text-sm opacity-70 mb-4">從全站 ${Object.keys(U).length} 個單元抽題（理化約 25、生物約 13、地科約 12），全站題庫共 ${pool.length} 題。</p>
+  <div class="${box}"><div class="font-bold mb-2">題目來源</div>
+    <div class="flex flex-wrap gap-2 mb-3"><button data-pick="all" class="${btn}">全選</button><button data-pick="past" class="${btn}">僅勾選歷屆會考</button><button data-pick="none" class="${btn}">全部取消</button></div>
+    <div class="grid gap-2 sm:grid-cols-2">${srcs.map((n,i)=>`<label class="flex items-center gap-2"><input type="checkbox" data-src="${i}" ${mockPrefs.off.has(n)?'':'checked'}><span>${escAttr(n)} <span class="opacity-60">(${pool.filter(q=>srcOf(q)===n).length})</span></span></label>`).join('')||'<p class="opacity-70">目前沒有任何題目，請確認資料檔是否已載入。</p>'}</div></div>
+  <div class="${box}"><div class="font-bold mb-2">計時模式</div>
+    <label class="flex items-center gap-2 mb-2"><input type="radio" name="mockMode" value="timed" ${mockPrefs.timed?'checked':''}>正式會考限時（70 分鐘倒數）</label>
+    <label class="flex items-center gap-2"><input type="radio" name="mockMode" value="free" ${mockPrefs.timed?'':'checked'}>不限時自由練習</label></div>
+  <p id="mockInfo" class="text-sm mb-3" aria-live="polite"></p>
+  <button id="mockStart" class="w-full py-3 rounded-xl bg-indigo-600 text-white font-bold disabled:opacity-40">開始測驗</button></div>`;
+  const root=$('#mockSetup'), checks=[...root.querySelectorAll('[data-src]')];
+  const chosen=()=>{const on=new Set(checks.filter(c=>c.checked).map(c=>srcs[+c.dataset.src]));return pool.filter(q=>on.has(srcOf(q)))};
+  const update=()=>{
+    checks.forEach(c=>{const n=srcs[+c.dataset.src];c.checked?mockPrefs.off.delete(n):mockPrefs.off.add(n)});
+    mockPrefs.timed=root.querySelector('[name=mockMode]:checked').value==='timed';
+    const list=uniqueByContent(chosen()), n=k=>list.filter(q=>U[q.unit].s.k===k).length;
+    $('#mockInfo').textContent=`可抽題目 ${list.length} 題（理化 ${n('chem')}、生物 ${n('bio')}、地科 ${n('earth')}）。`+
+      (!list.length?'請至少勾選一個有題目的來源。':list.length<MOCK_TOTAL?`不足 50 題，本次將出 ${list.length} 題。`:'');
+    $('#mockStart').disabled=!list.length;
+  };
+  root.onchange=update;
+  root.onclick=e=>{
+    const p=e.target.closest('[data-pick]');
+    if(p){checks.forEach(c=>c.checked=p.dataset.pick==='all'||(p.dataset.pick==='past'&&isPast(srcs[+c.dataset.src])));update()}
+  };
+  $('#mockStart').onclick=()=>{
+    const qs=drawMock(chosen()); if(!qs.length)return;
+    mock={qs,ans:Array(qs.length).fill(null),timed:mockPrefs.timed,used:0,since:null,submitted:false,timeUp:false};
+    viewMockExam();window.scrollTo(0,0);
+  };
+  update();
+}
+
+/* ---- 計時：以時間戳記計算，分頁在背景時也不會失準 ---- */
+const mockUsed=()=>mock.used+(mock.since?Date.now()-mock.since:0);
+function stopMockTimer(){
+  clearInterval(mockTimer);mockTimer=null;
+  if(mock&&mock.since){mock.used=mockUsed();mock.since=null}   // 離開頁面即暫停
+}
+function startMockTimer(){
+  stopMockTimer();
+  mock.since=Date.now();
+  mockTimer=setInterval(tickMock,250);
+  tickMock();
+}
+const fmtTime=ms=>{const t=Math.floor(ms/1000);return String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')};
+function tickMock(){
+  if(!mock||mock.submitted){stopMockTimer();return}
+  const el=$('#mockClock');
+  if(mock.timed){
+    const left=MOCK_MS-mockUsed();
+    if(left<=0){mock.timeUp=true;submitMock();return}
+    if(el){el.textContent='剩餘 '+fmtTime(Math.ceil(left/1000)*1000);el.classList.toggle('text-rose-600',left<=5*60*1000);el.classList.toggle('dark:text-rose-400',left<=5*60*1000)}
+  }else if(el)el.textContent='已用 '+fmtTime(mockUsed());
+}
+function submitMock(){
+  stopMockTimer();
+  mock.submitted=true;
+  viewMockExam();window.scrollTo(0,0);
+}
+
+/* ---- 成績報告 ---- */
+const mockWrongList=()=>mock.qs.filter((q,i)=>mock.ans[i]!==q.ans);
+function mockReport(){
+  const right=list=>list.filter(i=>mock.ans[i]===mock.qs[i].ans).length;
+  const ids=mock.qs.map((_,i)=>i), ok=right(ids);
+  const cards=SUB.map(s=>{const l=ids.filter(i=>U[mock.qs[i].unit].s.k===s.k),r=right(l);
+    return `<div class="rounded-xl p-4 border ${s.c.soft} ${s.c.bd}"><div class="font-bold ${s.c.txt}">${s.ic} ${s.n.replace('篇','')}</div><div class="text-lg font-bold mt-1">${r} / ${l.length} 題</div><div class="text-sm">正確率 ${l.length?pct(r,l.length)+'%':'—（未出題）'}</div></div>`}).join('');
+  return `<h1 class="text-2xl font-bold mb-3">成績診斷報告</h1>
+  ${mock.timeUp?'<p class="mb-3 font-bold text-rose-600">時間到，系統已自動交卷。</p>':''}
+  <div class="rounded-xl p-5 mb-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-center"><div class="text-5xl font-bold">${pct(ok,ids.length)}<span class="text-lg"> / 100 分</span></div>
+  <div class="mt-2">答對 ${ok} / ${ids.length} 題，未作答 ${mock.ans.filter(a=>a===null).length} 題，用時 ${fmtTime(mock.timed?Math.min(mock.used,MOCK_MS):mock.used)}</div></div>
+  <div class="grid gap-3 sm:grid-cols-3 mb-3">${cards}</div>
+  <div class="flex flex-wrap gap-2 mb-4"><button id="mockStar" class="px-4 py-2 rounded-lg border-2 border-amber-400 font-bold disabled:opacity-50"></button><button id="mockAgain" class="px-4 py-2 rounded-lg bg-indigo-600 text-white font-bold">再考一次</button></div>
+  <p id="mockMsg" class="text-sm mb-3" aria-live="polite"></p>`;
+}
+
+/* ---- 作答與批改畫面 ---- */
+function viewMockExam(){
+  const done_=mock.submitted;
+  const optBase='opt text-left px-3 py-2 rounded-lg ';
+  const optClass=(q,i,j)=>{
+    const picked=mock.ans[i]===j;
+    if(done_&&j===q.ans)return optBase+'border-2 border-emerald-500 bg-emerald-100 dark:bg-emerald-900/50';
+    if(done_&&picked)return optBase+'border-2 border-rose-500 bg-rose-100 dark:bg-rose-900/50';
+    if(picked)return optBase+'border-2 border-indigo-500 bg-indigo-100 dark:bg-indigo-900/60';
+    return optBase+'border border-slate-300 dark:border-slate-600'+(done_?'':' hover:bg-slate-100 dark:hover:bg-slate-700');
+  };
+  const numClass=i=>{
+    const base='w-8 h-7 text-xs rounded border font-semibold ';
+    if(done_)return base+(mock.ans[i]===mock.qs[i].ans?'bg-emerald-600 border-emerald-600 text-white':'bg-rose-600 border-rose-600 text-white');
+    return base+(mock.ans[i]===null?'border-slate-300 dark:border-slate-600':'bg-indigo-600 border-indigo-600 text-white');
+  };
+  const answered=()=>mock.ans.filter(a=>a!==null).length;
+  $('#main').innerHTML=`<div id="mockExam">${done_?mockReport():''}
+  <div id="mockBar" class="sticky z-10 mb-4 p-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 shadow">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+      <span class="font-bold">已作答 <span id="mockCount">${answered()} / ${mock.qs.length}</span></span>
+      ${done_?'<span class="text-sm">綠色答對，紅色答錯或未答</span>':`<span id="mockClock" class="font-bold tabular-nums"></span>
+      <span class="flex gap-2"><button id="mockQuit" class="text-sm px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600">放棄</button><button id="mockSubmit" class="text-sm px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-bold">交卷並查看成績</button></span>`}
+    </div>
+    <div class="flex flex-wrap gap-1 overflow-y-auto" style="max-height:5.75rem" aria-label="快速跳題">${mock.qs.map((_,i)=>`<button data-jump="${i}" class="${numClass(i)}">${i+1}</button>`).join('')}</div>
+  </div>
+  ${mock.qs.map((q,i)=>`<div class="mq rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4 mb-4" data-i="${i}">
+    <div class="flex flex-wrap gap-2 items-center mb-2"><span class="text-xs px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700">${escAttr(srcOf(q))}</span>${done_?`<span class="text-xs opacity-70">${U[q.unit].label}</span>`:''}</div>
+    <div class="flex gap-1 font-semibold mb-2"><span>${i+1}.</span><div class="note tblwrap flex-1 min-w-0">${q.q}</div></div>
+    ${figure(q.img)}
+    <div class="grid gap-2">${q.opts.map((o,j)=>`<button data-o="${j}" aria-pressed="${mock.ans[i]===j}" class="${optClass(q,i,j)}" ${done_?'disabled':''}>(${'ABCD'[j]}) ${o}</button>`).join('')}</div>
+    ${done_?`<div class="mt-3"><p class="font-bold ${mock.ans[i]===q.ans?'text-emerald-600':'text-rose-600'}">${mock.ans[i]===q.ans?'✔ 答對了！':(mock.ans[i]===null?'✘ 未作答':'✘ 答錯了')+'，正確答案是 ('+'ABCD'[q.ans]+')'}</p><div class="text-sm mt-1 note tblwrap">${q.exp||'此題尚無解析。'}</div></div>`:''}
+  </div>`).join('')}</div>`;
+
+  const root=$('#mockExam'), bar=$('#mockBar'), header=document.querySelector('header');
+  const cards=root.querySelectorAll('.mq'), nums=root.querySelectorAll('[data-jump]');
+  const placeBar=()=>bar.style.top=`calc(env(safe-area-inset-top, 0px) + ${header.offsetHeight}px)`;
+  placeBar();
+  window.onresize=()=>{if(bar.isConnected)placeBar()};
+  let armed=null;   // 交卷、放棄都需再按一次確認
+  root.onclick=e=>{
+    const jump=e.target.closest('[data-jump]');
+    if(jump){
+      const card=cards[+jump.dataset.jump];
+      card.style.scrollMarginTop=(header.offsetHeight+bar.offsetHeight+8)+'px';
+      card.scrollIntoView({behavior:'smooth',block:'start'});return;
+    }
+    const o=e.target.closest('[data-o]');
+    if(o&&!mock.submitted){
+      const card=o.closest('.mq'), i=+card.dataset.i;
+      if(mock.timed&&mockUsed()>=MOCK_MS){tickMock();return}
+      mock.ans[i]=+o.dataset.o;
+      card.querySelectorAll('[data-o]').forEach((b,j)=>{b.className=optClass(mock.qs[i],i,j);b.setAttribute('aria-pressed',mock.ans[i]===j)});
+      nums[i].className=numClass(i);
+      $('#mockCount').textContent=answered()+' / '+mock.qs.length;
+    }
+  };
+  if(!done_){
+    const confirmTwice=(b,msg,action)=>{
+      const label=b.textContent;
+      b.onclick=()=>{
+        if(armed===b){action();return}
+        armed=b;b.textContent=msg();
+        setTimeout(()=>{if(armed===b)armed=null;b.textContent=label},4000);
+      };
+    };
+    confirmTwice($('#mockSubmit'),()=>{const n=mock.qs.length-answered();return n?`還有 ${n} 題未答，再按一次交卷`:'再按一次確認交卷'},submitMock);
+    confirmTwice($('#mockQuit'),()=>'再按一次放棄',()=>{stopMockTimer();mock=null;viewMockSetup();window.scrollTo(0,0)});
+    startMockTimer();
+    return;
+  }
+  const star=$('#mockStar');
+  const paintStar=()=>{
+    const all=mockWrongList(), n=all.filter(q=>!inWrong(q)).length;
+    star.textContent=!all.length?'🎉 全部答對，沒有錯題':n?`⭐ 將本次所有錯題一鍵加入錯題本（${n} 題）`:'★ 本次錯題皆已在錯題本';
+    star.disabled=!n;
+  };
+  star.onclick=()=>{
+    let added=0,skipped=0;
+    mockWrongList().forEach(q=>{if(inWrong(q))skipped++;else{wrong.push(q);added++}});
+    ls.set('nat_wrong',wrong);renderNav();paintStar();
+    $('#mockMsg').textContent=`已加入 ${added} 題（含未作答題目），略過 ${skipped} 題重複。`;
+  };
+  $('#mockAgain').onclick=()=>{mock=null;viewMockSetup();window.scrollTo(0,0)};
+  paintStar();
+}
+window.addEventListener('beforeunload',e=>{if(mock&&!mock.submitted){e.preventDefault();e.returnValue=''}});
 
 /* ============ 搜尋 ============ */
 const strip=h=>(h||'').replace(/<[^>]+>/g,' ');
