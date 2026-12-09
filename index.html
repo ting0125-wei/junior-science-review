@@ -21,6 +21,11 @@ body.cm .cloze.on{background:rgba(250,204,21,.35);cursor:pointer}
 .note h4{font-weight:700;margin:.8rem 0 .3rem}
 .note ul{list-style:disc;padding-left:1.3rem}
 .tblwrap{overflow-x:auto}
+/* 題目附圖：固定白底，深色模式下黑色線條仍清楚 */
+.qfig{max-width:100%;overflow-x:auto;margin-bottom:.5rem;padding:.5rem;border-radius:.5rem;background:#fff;color:#0f172a}
+.qfig img{display:block;max-width:100%;height:auto}
+.qfig svg{display:block}
+.qfig svg[viewBox]{max-width:100%;height:auto}
 </style>
 </head>
 <body class="bg-slate-50 text-slate-800 dark:bg-slate-900 dark:text-slate-100 min-h-screen">
@@ -48,6 +53,9 @@ body.cm .cloze.on{background:rgba(250,204,21,.35);cursor:pointer}
 <script src="bio_data.js"></script>
 <script src="chem_phys_data.js"></script>
 <script src="earth_data.js"></script>
+<!-- 歷屆試題：先建立全局陣列，再載入 past_exams.js -->
+<script>window.PAST_EXAMS = window.PAST_EXAMS || [];</script>
+<script src="past_exams.js"></script>
 
 <script>
 /* ============ 基本工具 ============ */
@@ -131,7 +139,7 @@ function viewUnit(id){
     <p class="text-sm opacity-70 mt-2">請在對應資料檔（bio_data.js／chem_phys_data.js／earth_data.js）加入 <code>${id}</code> 的資料</p></div>`;
   }else{
     body=`<div class="flex flex-wrap gap-1 mb-4 border-b border-slate-200 dark:border-slate-700">${TABS.map((t,i)=>`<button data-tab="${t[0]}" class="px-3 py-2 text-sm font-semibold rounded-t-lg"></button>`).join('')}</div>
-    <div id="pane-notes" class="note">${c.notes||''}</div><div id="pane-traps" class="note">${c.traps||''}</div>
+    <div id="pane-notes" class="note">${c.notes||'<p class="opacity-70">此單元的重點整理建置中。</p>'}</div><div id="pane-traps" class="note">${c.traps||'<p class="opacity-70">此單元的陷阱提醒建置中。</p>'}</div>
     <div id="pane-lab">${c.lab||'<p class="opacity-70">此單元尚未建置互動工具。</p>'}</div><div id="pane-quiz"></div>`;
   }
   $('#main').innerHTML=head+body;
@@ -144,22 +152,64 @@ function viewUnit(id){
     document.querySelectorAll('[data-tab]').forEach(b=>{const on=b.dataset.tab===t;b.className='px-3 py-2 text-sm font-semibold rounded-t-lg '+(on?s.bg+' text-white':'hover:bg-slate-200 dark:hover:bg-slate-700');b.textContent=TABS.find(x=>x[0]===t2(b))[1]})};
   const t2=b=>b.dataset.tab;
   document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
-  showTab('notes');
+  showTab(c.notes||!(c.questions||[]).length?'notes':'quiz');
   try{if(c.labInit)c.labInit($('#pane-lab'))}catch(err){console.warn(err)}
   quiz($('#pane-quiz'),(c.questions||[]).map(q=>({...q,unit:id})),false);
 }
 
-/* ============ 題庫引擎（標準 JSON 格式見下方範例） ============ */
+/* ============ 題庫引擎 ============
+   題目格式：{unit:'bio1', id:'109-1', src:'109會考', q:'題目與表格HTML',
+             img:'img/109-2.png 或 <svg>...</svg>', opts:['A','B','C','D'], ans:0, exp:'解析'}
+   ans 從 0 起算（0=A、1=B、2=C、3=D） */
+const escAttr=v=>String(v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const srcOf=q=>String(q.src||'自編題');
+const qKey=q=>q.unit+'|'+q.id;          // 單元＋題號，避免不同單元的題號相撞
+const inWrong=q=>wrong.some(w=>qKey(w)===qKey(q));
+
+function figure(img){
+  if(typeof img!=='string'||!img.trim())return '';
+  // 容許 SVG 前面帶有 XML 宣告、DOCTYPE 或註解
+  const t=img.replace(/^(\s|<\?xml[\s\S]*?\?>|<!DOCTYPE[^>]*>|<!--[\s\S]*?-->)+/i,'').trim();
+  if(/^<svg[\s/>]/i.test(t))return `<div class="qfig">${t}</div>`;
+  return `<div class="qfig"><img src="${escAttr(img.trim())}" alt="題目附圖" loading="lazy" onerror="this.parentNode.textContent='⚠️ 圖片載入失敗：'+this.getAttribute('src')"></div>`;
+}
+
+/* 篩選按鈕順序：非歷屆來源在前，歷屆會考依年度排列 */
+function sourceList(qs){
+  const year=s=>{const m=s.match(/^(1\d\d)\s*年?.*會考/);return m?+m[1]:0};
+  return [...new Set(qs.map(srcOf))].sort((a,b)=>year(a)-year(b));
+}
+
 function quiz(el,qs,wm){
   if(!qs.length){el.innerHTML='<p class="opacity-70 p-4">'+(wm?'錯題本是空的，太棒了！🎉':'此單元尚未建置題庫。')+'</p>';return}
-  el.innerHTML=qs.map((q,i)=>`<div class="qc rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4 mb-4" data-i="${i}">
-    <div class="flex gap-2 items-center mb-2"><span class="text-xs px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700">${q.src||'自編題'}</span>${wm&&U[q.unit]?`<span class="text-xs opacity-70">${U[q.unit].label}</span>`:''}</div>
-    <p class="font-semibold mb-2">${i+1}. ${q.q}</p>
-    ${q.img?`<img src="${q.img}" alt="題目附圖" class="max-w-full mb-2 rounded">`:''}
+  const srcs=wm?[]:sourceList(qs);
+  const bar=wm?'':`<div class="flex flex-wrap items-center gap-2 mb-3" role="group" aria-label="題庫來源篩選">${['全部',...srcs].map((name,k)=>{
+    const n=k?qs.filter(q=>srcOf(q)===name).length:qs.length;
+    return `<button type="button" data-f="${k}">${escAttr(name)} <span class="opacity-70">(${n})</span></button>`}).join('')}</div>`;
+  el.innerHTML=bar+qs.map((q,i)=>`<div class="qc rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4 mb-4" data-i="${i}">
+    <div class="flex gap-2 items-center mb-2"><span class="text-xs px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700">${escAttr(srcOf(q))}</span>${wm&&U[q.unit]?`<span class="text-xs opacity-70">${U[q.unit].label}</span>`:''}</div>
+    <div class="flex gap-1 font-semibold mb-2"><span class="qno">${i+1}.</span><div class="note tblwrap flex-1 min-w-0">${q.q}</div></div>
+    ${figure(q.img)}
     <div class="grid gap-2">${q.opts.map((o,j)=>`<button data-o="${j}" class="opt text-left px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700">(${'ABCD'[j]}) ${o}</button>`).join('')}</div>
     <div class="res mt-3 hidden"></div></div>`).join('');
-  const starTxt=q=>wrong.some(w=>w.id===q.id)?'★ 已在錯題本':'⭐ 加入錯題本';
+  const starTxt=q=>inWrong(q)?'★ 已在錯題本':'⭐ 加入錯題本';
+  // 篩選只做顯示／隱藏，不重新渲染，已作答的結果會保留
+  const applyFilter=k=>{
+    let n=0;
+    el.querySelectorAll('.qc').forEach(card=>{
+      const show=!k||srcOf(qs[+card.dataset.i])===srcs[k-1];
+      card.classList.toggle('hidden',!show);
+      if(show)card.querySelector('.qno').textContent=(++n)+'.';
+    });
+    el.querySelectorAll('[data-f]').forEach(b=>{
+      const on=+b.dataset.f===k;
+      b.setAttribute('aria-pressed',on);
+      b.className='text-sm px-3 py-1 rounded-full border font-semibold '+(on?'bg-slate-800 text-white border-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100':'border-slate-300 dark:border-slate-600 hover:bg-slate-200 dark:hover:bg-slate-700');
+    });
+  };
+  if(!wm)applyFilter(0);
   el.onclick=e=>{
+    const f=e.target.closest('[data-f]'); if(f){applyFilter(+f.dataset.f);return}
     const card=e.target.closest('.qc'); if(!card)return; const q=qs[+card.dataset.i];
     const o=e.target.closest('[data-o]');
     if(o&&!card.dataset.done){
@@ -169,12 +219,12 @@ function quiz(el,qs,wm){
         else if(j===ch)b.className='opt text-left px-3 py-2 rounded-lg border-2 border-rose-500 bg-rose-100 dark:bg-rose-900/50';
         b.disabled=true});
       const r=card.querySelector('.res'); r.classList.remove('hidden');
-      r.innerHTML=`<p class="font-bold ${ok?'text-emerald-600':'text-rose-600'}">${ok?'✔ 答對了！':'✘ 答錯了，正確答案是 ('+'ABCD'[q.ans]+')'}</p><p class="text-sm mt-1 note">${q.exp||''}</p>
+      r.innerHTML=`<p class="font-bold ${ok?'text-emerald-600':'text-rose-600'}">${ok?'✔ 答對了！':'✘ 答錯了，正確答案是 ('+'ABCD'[q.ans]+')'}</p><div class="text-sm mt-1 note tblwrap">${q.exp||''}</div>
       <button data-star class="mt-2 text-sm px-3 py-1 rounded-lg border border-amber-400 text-amber-700 dark:text-amber-300">${wm?'🗑 從錯題本移除':starTxt(q)}</button>`;
     }
     if(e.target.closest('[data-star]')){
-      if(wm){wrong=wrong.filter(w=>w.id!==q.id);ls.set('nat_wrong',wrong);renderNav();quiz(el,wrong,true);return}
-      if(!wrong.some(w=>w.id===q.id)){wrong.push(q)}else{wrong=wrong.filter(w=>w.id!==q.id)}
+      if(wm){wrong=wrong.filter(w=>qKey(w)!==qKey(q));ls.set('nat_wrong',wrong);renderNav();quiz(el,wrong,true);return}
+      if(!inWrong(q)){wrong.push(q)}else{wrong=wrong.filter(w=>qKey(w)!==qKey(q))}
       ls.set('nat_wrong',wrong);renderNav();e.target.closest('[data-star]').textContent=starTxt(q);
     }
   };
@@ -210,7 +260,8 @@ $('#themeBtn').onclick=()=>{dark=!dark;ls.set('nat_dark',dark);paintTheme()};
    bio_data.js → window.BIO_DATA（bio1~bio5）
    chem_phys_data.js → window.CHEM_PHYS_DATA（chem1~chem18）
    earth_data.js → window.EARTH_DATA（earth1~earth6）
-   檔案不存在、格式錯誤、單元缺漏時皆不會報錯，只會顯示「內容建置中」。
+   past_exams.js → window.PAST_EXAMS（依每題的 unit 併入對應單元）
+   檔案不存在時網站照常運作；沒有任何內容的單元顯示「內容建置中」。
    ===================================================================== */
 function mergeData(){
   [window.BIO_DATA,window.CHEM_PHYS_DATA,window.EARTH_DATA].forEach(src=>{
@@ -221,10 +272,30 @@ function mergeData(){
     });
   });
 }
+function mergePastExams(){
+  if(!Array.isArray(window.PAST_EXAMS))return;
+  const added={};
+  window.PAST_EXAMS.forEach((q,i)=>{
+    const ok=q&&U[q.unit]&&q.id!=null&&q.q&&Array.isArray(q.opts)&&q.opts.length>=2&&q.opts.length<=4
+      &&Number.isInteger(q.ans)&&q.ans>=0&&q.ans<q.opts.length;
+    if(!ok){console.warn('PAST_EXAMS 第 '+(i+1)+' 筆格式有誤，已略過：',q);return}
+    (added[q.unit]=added[q.unit]||[]).push(q);
+  });
+  Object.keys(added).forEach(unit=>{
+    const c=CONTENT[unit]||{};
+    const list=Array.isArray(c.questions)?[...c.questions]:[];
+    const seen=new Set(list.map(q=>String(q.id)));
+    added[unit].forEach(q=>{
+      if(seen.has(String(q.id))){console.warn('題號重複，已略過：'+unit+' / '+q.id);return}
+      seen.add(String(q.id));list.push(q);
+    });
+    CONTENT[unit]={...c,questions:list};
+  });
+}
 function hasContent(c){return !!(c&&(c.notes||c.traps||c.lab||(Array.isArray(c.questions)&&c.questions.length)))}
 
 /* ============ 啟動 ============ */
-mergeData();paintTheme();paintCloze();route();
+mergeData();mergePastExams();paintTheme();paintCloze();route();
 </script>
 </body>
 </html>
